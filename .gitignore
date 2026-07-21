@@ -1,0 +1,6 @@
+# 本地项目数据 / 记忆，不随仓库上传
+.workbuddy/
+
+# 系统文件
+.DS_Store
+Thumbs.db

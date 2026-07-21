@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>设计师素材管理工具</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Geist+Mono:wght@500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=20260720z">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+  if (typeof pdfjsLib !== 'undefined') {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  }
+</script>
+</head>
+<body>
+
+<!-- ===== Floating Top Bar (fixed, always on top) ===== -->
+<div class="floating-topbar">
+  <button class="upload-btn" onclick="triggerUploadFilePicker()">
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+      <path d="M8 3V13M3 8H13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </svg>
+    <span>上传</span>
+  </button>
+  <button class="back-to-fav-floating" id="back-to-fav-floating" onclick="backToFavorites()" title="返回最爱">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+      <path d="M19 12H5M5 12L12 19M5 12L12 5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <span>返回最爱</span>
+  </button>
+  <div class="floating-search" id="floating-search">
+    <input type="text" id="search-input" placeholder="输入标签、关键词搜索" onfocus="showSearchHistory()" onblur="hideSearchHistoryDelayed()" onkeydown="handleSearchKeydown(event)">
+    <button class="search-btn" onclick="performSearch()">搜索</button>
+    <!-- Search History Dropdown -->
+    <div class="search-history-dropdown" id="search-history-dropdown">
+      <div class="search-history-header">
+        <span class="search-history-label">搜索历史</span>
+        <button class="search-history-clear" onmousedown="event.preventDefault()" onclick="clearSearchHistory(event)" title="清除全部搜索历史">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+            <path d="M3 5H13M6 5V3H10V5M5 5L6 14H10L11 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+      <div class="search-history-list" id="search-history-list"></div>
+    </div>
+  </div>
+  <button class="cos-settings-btn" id="cos-settings-btn" onclick="openCosSettings()" title="云存储设置">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+      <path d="M8 10.5C9.38 10.5 10.5 9.38 10.5 8C10.5 6.62 9.38 5.5 8 5.5C6.62 5.5 5.5 6.62 5.5 8C5.5 9.38 6.62 10.5 8 10.5Z" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M12.94 9.5C12.83 9.75 12.88 10.04 13.07 10.23L13.13 10.29C13.29 10.45 13.38 10.67 13.38 10.9C13.38 11.37 13 11.75 12.53 11.75C12.3 11.75 12.08 11.66 11.92 11.5L11.86 11.44C11.67 11.25 11.38 11.2 11.13 11.31C10.88 11.42 10.72 11.67 10.72 11.94V12.06C10.72 12.53 10.34 12.91 9.87 12.91H8.13C7.66 12.91 7.28 12.53 7.28 12.06V11.94C7.28 11.67 7.12 11.42 6.87 11.31C6.62 11.2 6.33 11.25 6.14 11.44L6.08 11.5C5.92 11.66 5.7 11.75 5.47 11.75C5 11.75 4.62 11.37 4.62 10.9C4.62 10.67 4.71 10.45 4.87 10.29L4.93 10.23C5.12 10.04 5.17 9.75 5.06 9.5C4.95 9.25 4.7 9.09 4.43 9.09H4.31C3.84 9.09 3.46 8.71 3.46 8.24V7.5C3.46 7.03 3.84 6.65 4.31 6.65H4.43C4.7 6.65 4.95 6.49 5.06 6.24C5.17 5.99 5.12 5.7 4.93 5.51L4.87 5.45C4.71 5.29 4.62 5.07 4.62 4.84C4.62 4.37 5 3.99 5.47 3.99C5.7 3.99 5.92 4.08 6.08 4.24L6.14 4.3C6.33 4.49 6.62 4.54 6.87 4.43C7.12 4.32 7.28 4.07 7.28 3.8V3.68C7.28 3.21 7.66 2.83 8.13 2.83H9.87C10.34 2.83 10.72 3.21 10.72 3.68V3.8C10.72 4.07 10.88 4.32 11.13 4.43C11.38 4.54 11.67 4.49 11.86 4.3L11.92 4.24C12.08 4.08 12.3 3.99 12.53 3.99C13 3.99 13.38 4.37 13.38 4.84C13.38 5.07 13.29 5.29 13.13 5.45L13.07 5.51C12.88 5.7 12.83 5.99 12.94 6.24C13.05 6.49 13.3 6.65 13.57 6.65H13.69C14.16 6.65 14.54 7.03 14.54 7.5V8.24C14.54 8.71 14.16 9.09 13.69 9.09H13.57C13.3 9.09 13.05 9.25 12.94 9.5Z" stroke="currentColor" stroke-width="1.2"/>
+    </svg>
+    <span class="cos-status-dot" id="cos-status-dot"></span>
+  </button>
+  <span class="sync-status" id="sync-status" style="display:none;"></span>
+</div>
+
+<!-- ===== Hero / Favorite 10 ===== -->
+<div class="hero" id="hero">
+  <div class="hero-bg-text">Welcome<br>back,<br>designer!</div>
+  <div class="hero-favorites" id="hero-favorites"></div>
+  <div class="hero-hint">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style="opacity:.6">
+      <path d="M8 3V13M8 13L4 9M8 13L12 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    向下滚动查看全部素材
+  </div>
+</div>
+
+<div class="app" id="app">
+  <!-- ===== Sidebar ===== -->
+  <aside class="sidebar" id="sidebar">
+    <div class="nav-section">
+      <div class="section-label">导航</div>
+      <div class="nav-item active" data-view="all" onclick="switchView(this, 'all')">
+        <svg class="nav-icon" viewBox="0 0 16 16" fill="none">
+          <path d="M8 2L2 5L8 8L14 5L8 2Z" stroke="#6B6B6B" stroke-width="1.5" stroke-linejoin="round"/>
+          <path d="M2 8L8 11L14 8" stroke="#6B6B6B" stroke-width="1.5" stroke-linejoin="round"/>
+          <path d="M2 11L8 14L14 11" stroke="#6B6B6B" stroke-width="1.5" stroke-linejoin="round"/>
+        </svg>
+        <span class="nav-text">全部素材</span>
+        <span class="nav-count" id="count-all">0</span>
+      </div>
+      <div class="nav-item" data-view="recent" onclick="switchView(this, 'recent')">
+        <svg class="nav-icon" viewBox="0 0 16 16" fill="none">
+          <circle cx="8" cy="8" r="6.25" stroke="#6B6B6B" stroke-width="1.5"/>
+          <path d="M8 4.5V8L10.5 9.5" stroke="#6B6B6B" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span class="nav-text">最近添加</span>
+        <span class="nav-count" id="count-recent">0</span>
+      </div>
+      <div class="nav-item" data-view="uncategorized" onclick="switchView(this, 'uncategorized')">
+        <svg class="nav-icon" viewBox="0 0 16 16" fill="none">
+          <path d="M8 13.5S2.5 10 2.5 6C2.5 4 4 2.5 6 2.5C7 2.5 7.5 3 8 3.5C8.5 3 9 2.5 10 2.5C12 2.5 13.5 4 13.5 6C13.5 10 8 13.5 8 13.5Z" stroke="#6B6B6B" stroke-width="1.5" stroke-linejoin="round"/>
+        </svg>
+        <span class="nav-text">未分类</span>
+        <span class="nav-count" id="count-uncat">0</span>
+      </div>
+    </div>
+
+    <div class="folder-section">
+      <div class="section-label">文件夹</div>
+      <div id="folder-list"></div>
+      <div class="new-folder-btn" onclick="showNewFolderInput()">
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+          <path d="M6 2V10M2 6H10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+        新建
+      </div>
+    </div>
+
+    <div class="tag-section">
+      <div class="section-label">标签</div>
+      <div class="tag-list" id="tag-list"></div>
+    </div>
+  </aside>
+
+  <!-- ===== Main Area ===== -->
+  <div class="main-area">
+    <!-- Top Bar -->
+    <div class="top-bar">
+      <button class="back-nav-btn" id="back-nav-btn" onclick="goBackFromFilter()" title="返回">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+          <path d="M19 12H5M5 12L12 19M5 12L12 5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>返回</span>
+      </button>
+      <div class="top-bar-title">
+        <span class="section-title" id="section-title">全部素材</span>
+        <span class="section-count" id="section-count">0 项</span>
+      </div>
+    </div>
+
+    <!-- Content Area -->
+    <div class="content-area" id="content-area">
+      <div class="section-header">
+        <div class="filter-chips" id="filter-chips"></div>
+      </div>
+      <div id="material-container"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Paste/Edit Modal ===== -->
+<div class="modal-overlay" id="edit-modal">
+    <div class="modal-card">
+      <button class="modal-close-float" onclick="closeModal()" title="关闭">
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+          <path d="M3 3L11 11M11 3L3 11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <!-- Left: Image + Annotation -->
+      <div class="modal-left">
+      <!-- 标注入口：左上角浮动按钮 + 可见开关 -->
+      <div class="annotate-entry" id="annotate-entry">
+        <button class="annotate-entry-btn" onclick="toggleAnnotationMode(true)" id="annotate-btn" title="标注">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <path d="M2 14C2 14 3 9 7 6C9 4.5 12 3 14 2C13 4 11.5 7 10 9C7 13 2 14 2 14Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+          </svg>
+          <span>标注</span>
+        </button>
+        <label class="annotation-toggle" id="annotation-toggle-label" style="display:none;">
+          <input type="checkbox" id="annotation-visible" checked onchange="toggleAnnotationVisibility(this.checked)">
+          <span>标注</span>
+        </label>
+      </div>
+      <div class="annotation-toolbar" id="annotation-toolbar">
+        <button class="tool-btn" data-tool="arrow" onclick="selectAnnotationTool('arrow')" title="箭头">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <path d="M3 13L13 3M13 3H7M13 3V9" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button class="tool-btn" data-tool="rect" onclick="selectAnnotationTool('rect')" title="矩形">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <rect x="2.5" y="2.5" width="11" height="11" rx="1" stroke="#000" stroke-width="1.5"/>
+          </svg>
+        </button>
+        <button class="tool-btn" data-tool="text" onclick="selectAnnotationTool('text')" title="文字">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <path d="M3 4V3H13V4M8 3V13M6 13H10" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button class="tool-btn" data-tool="pen" onclick="selectAnnotationTool('pen')" title="画笔">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <path d="M2 14C2 14 3 9 7 6C9 4.5 12 3 14 2C13 4 11.5 7 10 9C7 13 2 14 2 14Z" stroke="#000" stroke-width="1.5" stroke-linejoin="round"/>
+            <path d="M2 14L4 12" stroke="#000" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <div class="tool-divider"></div>
+        <div class="color-picker" id="color-picker">
+          <div class="color-dot active" style="background: #E0524D" data-color="#E0524D" onclick="selectColor(this)"></div>
+          <div class="color-dot" style="background: #6BA8A0" data-color="#6BA8A0" onclick="selectColor(this)"></div>
+          <div class="color-dot" style="background: #D4A574" data-color="#D4A574" onclick="selectColor(this)"></div>
+          <div class="color-dot" style="background: #7B9ACC" data-color="#7B9ACC" onclick="selectColor(this)"></div>
+          <div class="color-dot" style="background: #000000" data-color="#000000" onclick="selectColor(this)"></div>
+        </div>
+        <div class="tool-divider"></div>
+        <button class="tool-btn" onclick="undoAnnotation()" title="撤销">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <path d="M3 7H10C12 7 13 8.5 13 10.5C13 12.5 12 14 10 14H6" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M6 4L3 7L6 10" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button class="tool-btn" onclick="redoAnnotation()" title="重做">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <path d="M13 7H6C4 7 3 8.5 3 10.5C3 12.5 4 14 6 14H10" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M10 4L13 7L10 10" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <div class="tool-divider"></div>
+        <button class="tool-btn" onclick="clearAnnotations()" title="清除全部">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <path d="M3 5H13M6 5V3H10V5M5 5L6 14H10L11 5" stroke="#E0524D" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <div style="flex:1"></div>
+        <button class="tool-btn tool-btn-text" onclick="toggleAnnotationMode(false)">完成</button>
+      </div>
+      <div class="image-preview-container" id="image-preview-container">
+        <img id="modal-image" src="" alt="预览">
+        <svg class="annotation-svg" id="annotation-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+      </div>
+    </div>
+
+    <!-- Right: Form -->
+    <div class="modal-right">
+      <div class="modal-header">
+        <div style="display:flex; align-items:center; gap:10px;">
+          <button class="love-toggle-btn" id="edit-love-btn" onclick="toggleEditLove()" title="加入最爱">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+              <path d="M8 13.5S2.5 10 2.5 6C2.5 4 4 2.5 6 2.5C7 2.5 7.5 3 8 3.5C8.5 3 9 2.5 10 2.5C12 2.5 13.5 4 13.5 6C13.5 10 8 13.5 8 13.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <span class="modal-title">添加素材</span>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">文件夹</label>
+        <div class="folder-select-row">
+          <select class="folder-select" id="modal-folder-select" onchange="onModalFolderSelectChange(this.value)">
+            <option value="">未分类</option>
+          </select>
+          <button type="button" class="folder-new-btn-modal" onclick="openFolderCreatePopup()" id="modal-new-folder-btn" title="新建">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+              <path d="M2 6H10M6 2V10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+            <span>新建</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">标签</label>
+        <div class="tag-pills-area" id="tag-pills-area"></div>
+        <div class="tag-input-row">
+          <button class="tag-add-btn" id="tag-add-btn" onclick="toggleTagDropdown(event)" title="选择已有标签">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+              <path d="M2 6H10M6 2V10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+          </button>
+          <div class="tag-input-wrapper">
+            <input type="text" class="tag-input" id="tag-input-field" placeholder="输入标签后按回车…" onkeydown="handleTagInput(event)">
+            <div class="tag-dropdown" id="tag-dropdown"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">描述</label>
+        <textarea class="desc-textarea" id="desc-input" placeholder="为这张素材添加描述…"></textarea>
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="closeModal()">取消</button>
+        <button class="btn btn-primary" onclick="saveMaterial()">保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Batch Edit Modal (批量上传后统一编辑) ===== -->
+<div class="modal-overlay" id="batch-edit-modal">
+  <div class="modal-card batch-modal-card">
+    <button class="modal-close-float" onclick="closeBatchEditModal()" title="关闭">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+        <path d="M3 3L11 11M11 3L3 11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      </svg>
+    </button>
+    <div class="modal-header">
+      <span class="modal-title" id="batch-modal-title">批量编辑素材</span>
+    </div>
+    <div class="batch-thumbs" id="batch-thumbs"></div>
+    <div class="batch-body">
+      <div class="form-group">
+        <label class="form-label">文件夹（应用到全部）</label>
+        <select class="folder-select" id="batch-folder-select" onchange="onBatchFolderSelectChange(this.value)">
+          <option value="">未分类</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">标签（应用到全部）</label>
+        <div class="tag-pills-area" id="batch-tag-pills-area"></div>
+        <div class="tag-input-row">
+          <div class="tag-input-wrapper">
+            <input type="text" class="tag-input" id="batch-tag-input-field" placeholder="输入标签后按回车…" onkeydown="handleBatchTagInput(event)">
+          </div>
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">描述（应用到全部）</label>
+        <textarea class="desc-textarea" id="batch-desc-input" placeholder="为这些素材添加描述…"></textarea>
+      </div>
+      <div class="form-group batch-love-row">
+        <label class="love-toggle-label"><input type="checkbox" id="batch-love"> 全部加入最爱</label>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="closeBatchEditModal()">取消</button>
+      <button class="btn btn-primary" id="batch-save-btn" onclick="saveBatchEdit()">应用</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Detail Modal (左右布局：左图 + 右信息/操作) ===== -->
+<div class="detail-overlay" id="detail-modal">
+  <div class="detail-card">
+    <!-- 左侧：图片展示区 -->
+    <div class="detail-image-side" id="detail-image-side">
+      <div class="detail-image-viewport" id="detail-image-viewport">
+        <img id="detail-image" src="" alt="素材详情" draggable="false">
+        <svg class="annotation-svg" id="detail-annotation-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+      </div>
+      <div class="detail-zoom-toolbar" id="detail-zoom-toolbar">
+        <button class="zoom-btn" onclick="detailZoomOut()" title="缩小">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><circle cx="6" cy="6" r="4.5" stroke="currentColor" stroke-width="1.2"/><path d="M9 9L12 12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M3 6H9M6 3V9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+        </button>
+        <span class="zoom-ratio" id="detail-zoom-ratio">100%</span>
+        <button class="zoom-btn" onclick="detailZoomIn()" title="放大">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><circle cx="6" cy="6" r="4.5" stroke="currentColor" stroke-width="1.2"/><path d="M9 9L12 12" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M6 3V9M3 6H9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+        </button>
+        <button class="zoom-btn" onclick="detailZoomReset()" title="适应窗口">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M10 2H2v8M2 7l4-4 4 4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+        </button>
+      </div>
+    </div>
+    <!-- 右侧：图片信息 + 操作按钮 -->
+    <div class="detail-info-side" id="detail-info-side">
+      <div class="detail-info-actions">
+        <label class="annotation-toggle" id="detail-annotation-toggle" style="display:none;">
+          <input type="checkbox" id="detail-annotation-visible" checked onchange="toggleDetailAnnotationVisibility(this.checked)">
+          <span>标注</span>
+        </label>
+        <button class="detail-action-btn detail-icon-btn" id="detail-love-btn" onclick="toggleDetailLove()" title="加入最爱">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <path d="M8 13.5S2.5 10 2.5 6C2.5 4 4 2.5 6 2.5C7 2.5 7.5 3 8 3.5C8.5 3 9 2.5 10 2.5C12 2.5 13.5 4 13.5 6C13.5 10 8 13.5 8 13.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button class="detail-action-btn detail-icon-btn" onclick="downloadCurrentMaterial()" title="下载">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <path d="M8 2V10M8 10L5 7M8 10L11 7M3 13H13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button class="detail-action-btn detail-icon-btn" onclick="editCurrentMaterial()" title="编辑">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <path d="M2 14L4 12L11 5L13 7L6 14H2V14Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+            <path d="M10 4L12 2L14 4L12 6" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button class="close-btn" onclick="closeDetailModal()" title="关闭">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+            <path d="M3 3L11 11M11 3L3 11" stroke="#999999" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+      <div class="detail-info-content" id="detail-info-content"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Context Menu ===== -->
+<div class="context-menu" id="context-menu">
+  <div class="context-item" onclick="contextAction('love')">
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+      <path d="M8 13.5S2.5 10 2.5 6C2.5 4 4 2.5 6 2.5C7 2.5 7.5 3 8 3.5C8.5 3 9 2.5 10 2.5C12 2.5 13.5 4 13.5 6C13.5 10 8 13.5 8 13.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+    </svg>
+    <span id="context-love-text">加入最爱</span>
+  </div>
+  <div class="context-item" onclick="contextAction('copy')">
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+      <rect x="5" y="5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M3 10V3C3 2.5 3.5 3 4 3H10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    </svg>
+    复制图片
+  </div>
+  <div class="context-item" onclick="contextAction('edit')">
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+      <path d="M2 14L4 12L11 5L13 7L6 14H2V14Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+    </svg>
+    编辑信息
+  </div>
+  <div class="context-item" onclick="contextAction('download')">
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+      <path d="M8 2V10M8 10L5 7M8 10L11 7M3 13H13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    下载
+  </div>
+  <div class="context-divider"></div>
+  <div class="context-item danger" onclick="contextAction('delete')">
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+      <path d="M3 5H13M6 5V3H10V5M5 5L6 14H10L11 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    删除
+  </div>
+</div>
+
+<!-- ===== 浮层 HSV 色彩选择器 ===== -->
+<div class="color-popover" id="color-popover">
+  <canvas id="color-popover-wheel" width="150" height="150" class="color-popover-wheel"></canvas>
+  <div class="color-popover-controls">
+    <div class="color-popover-swatch" id="color-popover-swatch"></div>
+    <span class="color-popover-hex" id="color-popover-hex"></span>
+  </div>
+  <input type="range" min="20" max="100" value="75" id="color-popover-bright" class="color-popover-bright">
+  <button type="button" class="color-popover-clear" id="color-popover-clear">默认灰</button>
+</div>
+
+<!-- ===== Toast Container ===== -->
+<div id="toast-container"></div>
+
+<!-- ===== 新建文件夹弹窗（选择一级/子文件夹） ===== -->
+<div class="modal-overlay folder-create-overlay" id="folder-create-overlay" onclick="if(event.target===this)closeFolderCreatePopup()">
+  <div class="folder-create-card">
+    <div class="folder-create-header">
+      <span class="folder-create-title">新建文件夹</span>
+      <button class="close-btn" onclick="closeFolderCreatePopup()" title="关闭">
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+          <path d="M3 3L11 11M11 3L3 11" stroke="#6B6B6B" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </div>
+
+    <!-- 第 1 步：选择类型 -->
+    <div class="folder-create-step" id="folder-create-step-type">
+      <button type="button" class="folder-type-btn" onclick="selectFolderCreateType('top')">
+        <svg width="18" height="18" viewBox="0 0 16 16" fill="none">
+          <path d="M2 5.5L8 2L14 5.5V12.5C14 13 13.5 13.5 13 13.5H3C2.5 13.5 2 13 2 12.5V5.5Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+          <path d="M5 13.5V8H11V13.5" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+        </svg>
+        <div class="folder-type-text">
+          <div class="folder-type-name">一级文件夹</div>
+          <div class="folder-type-desc">在顶部新建一个独立分类</div>
+        </div>
+      </button>
+      <button type="button" class="folder-type-btn" onclick="selectFolderCreateType('sub')">
+        <svg width="18" height="18" viewBox="0 0 16 16" fill="none">
+          <path d="M2 6.5L7 3.5L12 6.5V12.5C12 13 11.5 13.5 11 13.5H3C2.5 13.5 2 13 2 12.5V6.5Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+          <path d="M9 13.5V9.5C9 9 9.5 8.5 10 8.5H13L12 11.5L13.5 13.5H11" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+        </svg>
+        <div class="folder-type-text">
+          <div class="folder-type-name">子文件夹</div>
+          <div class="folder-type-desc">归入某个一级文件夹下</div>
+        </div>
+      </button>
+    </div>
+
+    <!-- 第 2 步：填写名称 -->
+    <div class="folder-create-step" id="folder-create-step-form" style="display:none;">
+      <div class="form-group" style="margin-bottom:0;">
+        <label class="form-label" id="folder-create-parent-label" style="display:none;">所属一级文件夹</label>
+        <select class="folder-select" id="folder-create-parent-select" style="display:none;"></select>
+        <label class="form-label" id="folder-create-name-label">文件夹名称</label>
+        <div class="folder-select-row">
+          <input type="text" class="new-folder-input" id="folder-create-input" placeholder="输入名称…" onkeydown="handleFolderCreateKeydown(event)" style="height:36px;">
+          <button type="button" class="folder-color-btn" id="folder-create-color-btn" onclick="openFolderCreateColorPopover(event)" title="选择标识色（可选）">
+            <span class="folder-color-btn-dot"></span>
+          </button>
+        </div>
+        <div class="folder-color-hint">可选：点击右侧色钮为文件夹设置标识色，默认无颜色</div>
+      </div>
+      <div class="folder-create-footer">
+        <button class="btn btn-secondary" onclick="backFolderCreateType()">返回</button>
+        <div style="flex:1"></div>
+        <button class="btn btn-primary" onclick="confirmFolderCreate()">创建</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== COS Storage Settings Modal ===== -->
+<div class="modal-overlay" id="cos-settings-modal">
+  <div class="cos-settings-card">
+    <div class="cos-settings-header">
+      <span class="cos-settings-title">云存储设置</span>
+      <button class="close-btn" onclick="closeCosSettings()">
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+          <path d="M3 3L11 11M11 3L3 11" stroke="#6B6B6B" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </div>
+
+    <a class="cos-tutorial-link" href="https://my.feishu.cn/wiki/FWK6wmFt3i54KMkMOxOca5Xjnbe?from=from_copylink" target="_blank" rel="noopener noreferrer">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+        <path d="M10 6L13 3M13 3H10M13 3V6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M6 10L3 13M3 13H6M3 13V10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="1.5" y="5.5" width="7" height="9" rx="1.5" stroke="currentColor" stroke-width="1.3"/>
+        <rect x="7.5" y="1.5" width="7" height="9" rx="1.5" stroke="currentColor" stroke-width="1.3"/>
+      </svg>
+      <span>存储桶配置教程</span>
+      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" class="cos-tutorial-arrow">
+        <path d="M4 2L8 6L4 10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </a>
+
+    <div class="cos-settings-status" id="cos-current-status">
+      <div class="cos-status-indicator"></div>
+      <span class="cos-status-text">未配置</span>
+    </div>
+    <div class="cos-last-sync-row">
+      <span class="cos-last-sync-label">最后同步时间：</span>
+      <span class="cos-last-sync-value" id="cos-last-sync">尚未同步</span>
+    </div>
+
+    <div class="cos-settings-body">
+      <div class="cos-field">
+        <label class="cos-field-label">SecretId</label>
+        <input type="text" id="cos-secret-id" class="cos-input" placeholder="AKID...">
+      </div>
+      <div class="cos-field">
+        <label class="cos-field-label">SecretKey</label>
+        <input type="password" id="cos-secret-key" class="cos-input" placeholder="输入 SecretKey">
+      </div>
+      <div class="cos-field-row">
+        <div class="cos-field cos-field-half">
+          <label class="cos-field-label">存储桶名称 (Bucket)</label>
+          <input type="text" id="cos-bucket" class="cos-input" placeholder="mosaic-images-1234567890">
+        </div>
+        <div class="cos-field cos-field-half">
+          <label class="cos-field-label">地域 (Region)</label>
+          <select id="cos-region" class="cos-input cos-select">
+            <option value="">请选择</option>
+            <option value="ap-beijing">ap-beijing（北京）</option>
+            <option value="ap-shanghai">ap-shanghai（上海）</option>
+            <option value="ap-guangzhou">ap-guangzhou（广州）</option>
+            <option value="ap-chengdu">ap-chengdu（成都）</option>
+            <option value="ap-chongqing">ap-chongqing（重庆）</option>
+            <option value="ap-nanjing">ap-nanjing（南京）</option>
+            <option value="ap-hongkong">ap-hongkong（香港）</option>
+            <option value="ap-singapore">ap-singapore（新加坡）</option>
+            <option value="ap-tokyo">ap-tokyo（东京）</option>
+            <option value="ap-seoul">ap-seoul（首尔）</option>
+            <option value="na-toronto">na-toronto（多伦多）</option>
+            <option value="eu-frankfurt">eu-frankfurt（法兰克福）</option>
+            <option value="us-siliconvalley">us-siliconvalley（硅谷）</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="cos-help">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" style="flex-shrink:0">
+          <circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.3"/>
+          <path d="M8 7V11M8 5V5.01" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+        </svg>
+        <span>在 <b>腾讯云控制台 → 访问管理 → API 密钥管理</b> 获取 SecretId / SecretKey；存储桶需设为<b>公有读私有写</b>。密钥仅保存在你的浏览器本地，不会上传到任何服务器。建议使用子账号并仅授予 COS 读写权限。</span>
+      </div>
+    </div>
+
+    <div class="cos-settings-footer">
+      <button class="btn btn-secondary" id="cos-test-btn" onclick="testCosConnection()">测试连接</button>
+      <button class="btn btn-secondary" id="cos-cleanup-btn" onclick="cleanupInvalidMaterials()" title="检测云端文件已丢失的素材并清除本地记录">清理失效素材</button>
+      <div style="flex:1"></div>
+      <button class="btn btn-secondary" onclick="closeCosSettings()">取消</button>
+      <button class="btn btn-primary" onclick="saveCosSettings()">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Back to Top ===== -->
+<button class="back-to-top" id="back-to-top" onclick="scrollToTop()" title="返回顶部">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+    <path d="M6 14L12 8L18 14" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>
+</button>
+
+<!-- ===== COS SDK (loaded from CDN) ===== -->
+<script src="https://cdn.jsdelivr.net/npm/cos-js-sdk-v5/dist/cos-js-sdk-v5.min.js"></script>
+<script src="app.js?v=20260720z"></script>
+</body>
+</html>
