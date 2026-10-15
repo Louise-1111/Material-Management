@@ -83,6 +83,27 @@
   flex-shrink: 0;
 }
 .upload-btn:hover { background: #333333; }
+.group-upload-btn { background: #ededed; color: #333; }
+.group-upload-btn:hover { background: #ddd; }
+.group-upload-btn:disabled { opacity: .6; cursor: wait; }
+.material-card.image-group-card { position: relative; overflow: visible; margin-top: 12px; isolation: isolate; }
+.image-group-card::before, .image-group-card::after {
+  content: ''; position: absolute; inset: -6px 7px 10px;
+  border: 1px solid #ccc; border-radius: 12px; background: #eee; z-index: -1;
+}
+.image-group-card::before { inset: -12px 14px 20px; background: #f5f5f5; z-index: -2; }
+.group-count { position: absolute; left: 10px; top: 10px; z-index: 3; pointer-events: none;
+  background: rgba(0,0,0,.65); color: white; border-radius: 12px; padding: 4px 9px; font-size: 12px; }
+.group-nav { position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+  z-index: 30; display: flex; align-items: center; gap: 12px; white-space: nowrap;
+  padding: 6px 10px; background: rgba(255,255,255,.95); border-radius: 18px; box-shadow: 0 2px 10px #0002; }
+.group-nav button { border: 0; background: transparent; padding: 6px; cursor: pointer; }
+.group-nav button:disabled { opacity: .35; cursor: default; }
+@media (max-width: 768px) {
+  .floating-topbar { gap: 6px; padding: 0 8px; }
+  .floating-topbar .floating-search { flex: 1; min-width: 90px; width: auto; }
+  .group-upload-btn { padding: 0 9px; }
+}
 .upload-btn:active { transform: scale(0.97); }
 .upload-btn svg { stroke: currentColor; }
 

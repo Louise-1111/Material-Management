@@ -1217,7 +1217,7 @@ function renderContent() {
 
 function createCard(m) {
   var card = document.createElement('div');
-  card.className = 'material-card';
+  card.className = 'material-card' + (m.images && m.images.length > 1 ? ' image-group-card' : '');
   card.onclick = function(e) {
     if (e.target.closest('.card-fav')) return;
     openDetail(m.id);
@@ -1235,6 +1235,7 @@ function createCard(m) {
   card.innerHTML =
     '<div class="card-image' + (isOtherFile ? ' card-file-info' : '') + '">' +
       (isOtherFile ? fileInfoCardHtml(m) : filePreviewHtml(m, 'inline')) +
+      (m.images && m.images.length > 1 ? '<span class="group-count">组图 · ' + m.images.length + ' 张</span>' : '') +
       '<div class="card-hover-overlay">' +
         '<button class="card-overlay-heart' + (m.favorite ? ' active' : '') + '" onclick="event.stopPropagation();toggleCardLove(\'' + m.id + '\', this)" title="最爱">' +
           '<svg width="14" height="14" viewBox="0 0 16 16" fill="' + (m.favorite ? 'currentColor' : 'none') + '"><path d="M8 13.5S2.5 10 2.5 6C2.5 4 4 2.5 6 2.5C7 2.5 7.5 3 8 3.5C8.5 3 9 2.5 10 2.5C12 2.5 13.5 4 13.5 6C13.5 10 8 13.5 8 13.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>' +
@@ -1439,6 +1440,18 @@ async function deleteMaterial(id) {
   var orig = getMaterialUrl(m);
   if (orig) cosUrls.push(orig);
   if (m.thumb) cosUrls.push(m.thumb);
+  (m.images || []).forEach(function(image) {
+    if (image.url) cosUrls.push(image.url);
+    if (image.thumb) cosUrls.push(image.thumb);
+  });
+  // 相同文件可能同时属于单图或其他组图，保留仍被引用的对象。
+  var retainedUrls = new Set();
+  state.materials.filter(function(other) { return other.id !== id; }).forEach(function(other) {
+    retainedUrls.add(getMaterialUrl(other));
+    retainedUrls.add(other.thumb);
+    (other.images || []).forEach(function(image) { retainedUrls.add(image.url); retainedUrls.add(image.thumb); });
+  });
+  cosUrls = Array.from(new Set(cosUrls)).filter(function(url) { return !retainedUrls.has(url); });
 
   if (isCosConfigured() && cosUrls.length) {
     var res = await deleteFromCos(cosUrls);
@@ -1459,6 +1472,7 @@ async function deleteMaterial(id) {
 function downloadMaterial(id) {
   var m = state.materials.find(function(x) { return x.id === id; });
   if (!m) return;
+  if (state.detailMaterialId === id && m.images) m = Object.assign({}, m, m.images[state.detailImageIndex || 0]);
   var url = getMaterialUrl(m);
   if (!url) { showToast('素材地址缺失', 'error'); return; }
   var a = document.createElement('a');
@@ -1524,6 +1538,7 @@ function contextAction(action) {
 function copyMaterialImage(id) {
   var m = state.materials.find(function(x) { return x.id === id; });
   if (!m) return;
+  if (state.detailMaterialId === id && m.images) m = Object.assign({}, m, { image: m.images[state.detailImageIndex || 0].url });
   if (getMaterialKind(m) !== 'image') { showToast('仅图片支持复制到剪贴板', 'error'); return; }
 
   var doCopy = function(blob) {
@@ -2488,6 +2503,67 @@ function triggerPasteHint() {
 }
 
 /* --- 上传按钮：打开文件选择器，支持单张与批量图片 --- */
+function getUploadDestination() {
+  return {
+    folderId: state.currentView === 'folder' ? state.currentFolderId : null,
+    tags: state.selectedTags.slice()
+  };
+}
+
+function triggerGroupUpload() {
+  var input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/*';
+  input.multiple = true;
+  input.onchange = function() {
+    handleGroupFiles(Array.from(input.files || []));
+  };
+  input.click();
+}
+
+async function handleGroupFiles(files) {
+  if (!files.length) return;
+  if (files.length < 2 || files.some(function(file) { return getKindFromFile(file) !== 'image'; })) {
+    showToast('组图请选择至少两张图片', 'error');
+    return;
+  }
+  var destination = getUploadDestination();
+  var images = [], localFallback = false;
+  var button = document.querySelector('.group-upload-btn');
+  button.disabled = true;
+  try {
+    for (var i = 0; i < files.length; i++) {
+      button.textContent = '上传 ' + (i + 1) + '/' + files.length;
+      var result = isCosConfigured() ? await uploadImageToCos(files[i]) : null;
+      if (!result || !result.url) {
+        localFallback = localFallback || isCosConfigured();
+        result = { url: await blobToDataURL(files[i]), thumb: null };
+      }
+      images.push({ url: result.url, thumb: result.thumb || null, name: files[i].name });
+    }
+    var material = {
+      id: uid(), kind: 'image', image: images[0].url, url: images[0].url,
+      thumb: images[0].thumb, images: images, tags: destination.tags,
+      folderId: destination.folderId, description: '', favorite: false,
+      annotations: [], createdAt: new Date().toISOString()
+    };
+    // 先确认本地可以保存整组，避免容量不足时显示虚假的成功状态。
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      materials: [material].concat(state.materials), folders: state.folders
+    }));
+    state.materials.unshift(material);
+    saveData();
+    rerenderAll();
+    openEditModal(material.id, null, true);
+    showToast(localFallback ? '组图已保存，部分图片暂存本地，云端上传失败' : '已添加组图，共 ' + images.length + ' 张', localFallback ? 'error' : 'success');
+  } catch (err) {
+    showToast('组图未保存：' + (err.name === 'QuotaExceededError' ? '浏览器空间不足，请配置云存储后重试' : '图片处理失败，请重试'), 'error');
+  } finally {
+    button.disabled = false;
+    button.textContent = '组图上传';
+  }
+}
+
 function triggerUploadFilePicker() {
   var input = document.getElementById('file-upload-input');
   if (!input) {
@@ -2514,6 +2590,7 @@ async function onUploadFilesSelected(e) {
 /* 批量入库：支持图片 / 视频 / PDF / 其他格式。
    图片走 COS 图床 + 缩略图；其余格式走通用文件上传（需先配置云存储）。 */
 async function handleBatchFiles(files) {
+  var destination = getUploadDestination();
   var created = [];
   var duplicate = 0;        // 重复
   var uploadFailed = 0;     // 上传失败
@@ -2570,9 +2647,9 @@ async function handleBatchFiles(files) {
       mimeType: mime || (kind === 'image' ? (file.type || 'image/png') : null),
       size: size || (kind === 'image' ? (file.size || null) : null),
       name: file.name || null,
-      tags: [],
+      tags: destination.tags.slice(),
       description: '',
-      folderId: null,
+      folderId: destination.folderId,
       favorite: false,
       annotations: [],
       createdAt: new Date().toISOString()
@@ -2617,6 +2694,7 @@ document.addEventListener('paste', function(e) {
 });
 
 async function handleImagePaste(blob) {
+  var destination = getUploadDestination();
   // 先确定最终图片地址：已配置 COS 则上传得到 URL，否则转 base64
   var imageValue, thumbValue = null;
   if (isCosConfigured()) {
@@ -2636,25 +2714,26 @@ async function handleImagePaste(blob) {
   // 重复检测
   var existing = findDuplicate(imageValue);
   if (existing) {
-    showDuplicateConfirm(existing, imageValue);
+    showDuplicateConfirm(existing, imageValue, destination);
     return;
   }
 
   // 立即创建素材并保存（即使不编辑、直接关闭弹窗也已保存到网站和存储桶）
-  createMaterialAndEdit(imageValue, thumbValue);
+  createMaterialAndEdit(imageValue, thumbValue, destination);
 }
 
 // 立即落库并打开编辑弹窗补充信息
-function createMaterialAndEdit(imageValue, thumbValue) {
+function createMaterialAndEdit(imageValue, thumbValue, destination) {
+  destination = destination || getUploadDestination();
   var material = {
     id: uid(),
     kind: 'image',
     image: imageValue,
     url: imageValue,
     thumb: thumbValue || null,
-    tags: [],
+    tags: destination.tags.slice(),
     description: '',
-    folderId: null,
+    folderId: destination.folderId,
     favorite: false,
     annotations: [],
     createdAt: new Date().toISOString()
@@ -2676,7 +2755,7 @@ function findDuplicate(value) {
   return null;
 }
 
-function showDuplicateConfirm(existingMaterial, imageData) {
+function showDuplicateConfirm(existingMaterial, imageData, destination) {
   var overlay = document.createElement('div');
   overlay.className = 'modal-overlay show';
   overlay.style.zIndex = '11000';
@@ -2709,7 +2788,7 @@ function showDuplicateConfirm(existingMaterial, imageData) {
   };
   overlay.querySelector('#dup-confirm-btn').onclick = function() {
     overlay.remove();
-    createMaterialAndEdit(imageData);
+    createMaterialAndEdit(imageData, null, destination);
   };
   overlay.onclick = function(e) {
     if (e.target === overlay) overlay.remove();
@@ -2765,6 +2844,9 @@ function openEditModal(materialId, imageData, freshPaste) {
 
   // 新粘贴的图（已落库）标题显示「添加素材」，从详情进入的显示「编辑素材」
   document.querySelector('.modal-title').textContent = (materialId && !freshPaste) ? '编辑素材' : '添加素材';
+  if (material.images && material.images.length > 1) {
+    document.querySelector('.modal-title').textContent += ' · 组图 ' + material.images.length + ' 张';
+  }
 
   renderTagInput(material.tags || []);
   document.getElementById('desc-input').value = material.description || '';
@@ -2895,7 +2977,8 @@ function onBatchFolderSelectChange(value) {
 function openBatchEditModal(ids) {
   if (!ids || !ids.length) return;
   state.batchEditIds = ids.slice();
-  state.batchFolderId = null;
+  var first = state.materials.find(function(m) { return m.id === ids[0]; });
+  state.batchFolderId = first ? first.folderId : null;
   document.getElementById('batch-modal-title').textContent = '批量编辑 ' + ids.length + ' 张素材';
   document.getElementById('batch-save-btn').textContent = '应用到 ' + ids.length + ' 张';
 
@@ -2913,9 +2996,9 @@ function openBatchEditModal(ids) {
     thumbs.appendChild(div);
   });
 
-  renderBatchTagInput([]);
+  renderBatchTagInput(first ? first.tags : []);
   document.getElementById('batch-desc-input').value = '';
-  renderBatchFolderSelect(null);
+  renderBatchFolderSelect(state.batchFolderId);
   document.getElementById('batch-love').checked = false;
   document.getElementById('batch-edit-modal').classList.add('show');
 }
@@ -3436,16 +3519,21 @@ function toggleAnnotationVisibility(visible) {
 }
 
 /* ========== Detail Modal ========== */
-function openDetail(id) {
+function openDetail(id, imageIndex) {
   var m = state.materials.find(function(x) { return x.id === id; });
   if (!m) return;
+
+  var group = m.images || [];
+  imageIndex = Math.max(0, Math.min(Number(imageIndex) || 0, Math.max(0, group.length - 1)));
+  var selectedImage = group[imageIndex];
+  state.detailImageIndex = imageIndex;
 
   state.detailMaterialId = id;
   var viewport = document.getElementById('detail-image-viewport');
   var zoomToolbar = document.getElementById('detail-zoom-toolbar');
   var annToggle = document.getElementById('detail-annotation-toggle');
   var kind = getMaterialKind(m);
-  var url = getMaterialUrl(m);
+  var url = selectedImage ? selectedImage.url : getMaterialUrl(m);
 
   updateLoveButton(document.getElementById('detail-love-btn'), m.favorite);
 
@@ -3457,7 +3545,7 @@ function openDetail(id) {
     var img = document.getElementById('detail-image');
     img.src = url;
 
-    var hasAnnotations = m.annotations && m.annotations.length > 0;
+    var hasAnnotations = imageIndex === 0 && m.annotations && m.annotations.length > 0;
     annToggle.style.display = hasAnnotations ? 'flex' : 'none';
     document.getElementById('detail-annotation-visible').checked = true;
 
@@ -3561,6 +3649,26 @@ function openDetail(id) {
       '</div>' : '');
 
   document.getElementById('detail-modal').classList.add('show');
+
+  var oldGroupNav = document.getElementById('group-nav');
+  if (oldGroupNav) oldGroupNav.remove();
+  if (group.length > 1) {
+    var nav = document.createElement('div');
+    nav.id = 'group-nav';
+    nav.className = 'group-nav';
+    var previous = document.createElement('button');
+    previous.textContent = '上一张';
+    previous.disabled = imageIndex === 0;
+    previous.onclick = function() { openDetail(id, imageIndex - 1); };
+    var counter = document.createElement('span');
+    counter.textContent = (imageIndex + 1) + ' / ' + group.length;
+    var next = document.createElement('button');
+    next.textContent = '下一张';
+    next.disabled = imageIndex === group.length - 1;
+    next.onclick = function() { openDetail(id, imageIndex + 1); };
+    nav.append(previous, counter, next);
+    document.getElementById('detail-image-side').appendChild(nav);
+  }
 
   // 必须在弹窗显示后初始化缩放：弹窗隐藏时视口尺寸为 0，会导致图片宽度算成 0px 而不可见
   if (kind === 'image') setupDetailZoom();
