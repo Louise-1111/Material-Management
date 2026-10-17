@@ -1241,6 +1241,10 @@ function createCard(m) {
           '<svg width="14" height="14" viewBox="0 0 16 16" fill="' + (m.favorite ? 'currentColor' : 'none') + '"><path d="M8 13.5S2.5 10 2.5 6C2.5 4 4 2.5 6 2.5C7 2.5 7.5 3 8 3.5C8.5 3 9 2.5 10 2.5C12 2.5 13.5 4 13.5 6C13.5 10 8 13.5 8 13.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>' +
         '</button>' +
         '<div class="card-overlay-actions">' +
+          (m.linkUrl ?
+          '<button class="card-overlay-btn" onclick="event.stopPropagation();openMaterialLink(\'' + m.id + '\')" title="打开链接">' +
+            '<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M6.5 3H3.5C2.7 3 2 3.7 2 4.5V12.5C2 13.3 2.7 14 3.5 14H11.5C12.3 14 13 13.3 13 12.5V9.5M9 2H14V7M14 2L7.5 8.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+          '</button>' : '') +
           '<button class="card-overlay-btn" onclick="event.stopPropagation();downloadMaterial(\'' + m.id + '\')" title="下载">' +
             '<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M8 2V10M8 10L5 7M8 10L11 7M3 13H13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
           '</button>' +
@@ -2850,6 +2854,9 @@ function openEditModal(materialId, imageData, freshPaste) {
 
   renderTagInput(material.tags || []);
   document.getElementById('desc-input').value = material.description || '';
+  var linkInput = document.getElementById('link-input');
+  linkInput.value = material.linkUrl || '';
+  linkInput.classList.remove('invalid');
 
   // 文件夹：层级下拉
   renderModalFolderSelect(material.folderId || null);
@@ -2895,6 +2902,17 @@ function doSaveMaterial() {
   var m = state.editingMaterial;
   m.tags = getCurrentTags();
   m.description = document.getElementById('desc-input').value.trim();
+  var linkInput = document.getElementById('link-input');
+  var rawLink = linkInput.value.trim();
+  var normalizedLink = normalizeExternalLink(rawLink);
+  if (rawLink && !normalizedLink) {
+    linkInput.classList.add('invalid');
+    linkInput.focus();
+    showToast('请输入有效的网址，例如 https://example.com', 'error');
+    return;
+  }
+  linkInput.classList.remove('invalid');
+  m.linkUrl = normalizedLink || '';
   // folderId 已在 renderModalFolderSelect / onModalFolderSelectChange 中更新到 m.folderId
   m.favorite = state.editLove;
   if (annotationState.annotations.length > 0) {
@@ -3536,6 +3554,7 @@ function openDetail(id, imageIndex) {
   var url = selectedImage ? selectedImage.url : getMaterialUrl(m);
 
   updateLoveButton(document.getElementById('detail-love-btn'), m.favorite);
+  document.getElementById('detail-link-btn').style.display = m.linkUrl ? '' : 'none';
 
   if (kind === 'image') {
     /* 还原图片视口（含标注 SVG） */
@@ -3630,6 +3649,10 @@ function openDetail(id, imageIndex) {
       '<div class="detail-info-label">描述</div>' +
       '<div class="detail-info-value">' + escapeHtml(m.description || '无描述') + '</div>' +
     '</div>' +
+    (m.linkUrl ? '<div class="detail-info-section">' +
+      '<div class="detail-info-label">链接</div>' +
+      '<a class="detail-link-value" href="' + escapeHtml(m.linkUrl) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(m.linkUrl) + '</a>' +
+    '</div>' : '') +
     '<div class="detail-info-section">' +
       '<div class="detail-info-label">文件夹</div>' +
       '<div class="detail-folder">' +
@@ -3854,6 +3877,33 @@ function toggleDetailLove() {
 
 function downloadCurrentMaterial() {
   if (state.detailMaterialId) downloadMaterial(state.detailMaterialId);
+}
+
+function normalizeExternalLink(value) {
+  value = String(value || '').trim();
+  if (!value) return '';
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) value = 'https://' + value;
+  try {
+    var parsed = new URL(value);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) return '';
+    return parsed.href;
+  } catch (e) {
+    return '';
+  }
+}
+
+function openMaterialLink(id) {
+  var m = state.materials.find(function(x) { return x.id === id; });
+  var link = m && normalizeExternalLink(m.linkUrl);
+  if (!link) {
+    showToast('这个素材还没有设置有效链接', 'info');
+    return;
+  }
+  window.open(link, '_blank', 'noopener,noreferrer');
+}
+
+function openCurrentMaterialLink() {
+  if (state.detailMaterialId) openMaterialLink(state.detailMaterialId);
 }
 
 function editCurrentMaterial() {

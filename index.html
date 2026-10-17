@@ -272,6 +272,12 @@
         <textarea class="desc-textarea" id="desc-input" placeholder="为这张素材添加描述…"></textarea>
       </div>
 
+      <div class="form-group">
+        <label class="form-label" for="link-input">链接（可选）</label>
+        <input type="url" class="link-input" id="link-input" placeholder="https://example.com" inputmode="url">
+        <div class="form-hint">填写后可从素材卡片或详情页直接打开</div>
+      </div>
+
       <div class="modal-footer">
         <button class="btn btn-secondary" onclick="closeModal()">取消</button>
         <button class="btn btn-primary" onclick="saveMaterial()">保存</button>
@@ -360,6 +366,12 @@
         <button class="detail-action-btn detail-icon-btn" onclick="downloadCurrentMaterial()" title="下载">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
             <path d="M8 2V10M8 10L5 7M8 10L11 7M3 13H13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button class="detail-action-btn detail-icon-btn" id="detail-link-btn" onclick="openCurrentMaterialLink()" title="打开链接" style="display:none;">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <path d="M6.5 3H3.5C2.7 3 2 3.7 2 4.5V12.5C2 13.3 2.7 14 3.5 14H11.5C12.3 14 13 13.3 13 12.5V9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M9 2H14V7M14 2L7.5 8.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </button>
         <button class="detail-action-btn detail-icon-btn" onclick="editCurrentMaterial()" title="编辑">
