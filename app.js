@@ -2686,14 +2686,21 @@ async function handleBatchFiles(files) {
 }
 
 document.addEventListener('paste', function(e) {
-  var items = e.clipboardData.items;
+  var items = (e.clipboardData && e.clipboardData.items) || [];
+  var pastedImages = [];
   for (var i = 0; i < items.length; i++) {
     if (items[i].type.indexOf('image/') === 0) {
       var blob = items[i].getAsFile();
-      e.preventDefault();
-      handleImagePaste(blob);
-      return;
+      if (blob) pastedImages.push(blob);
     }
+  }
+  if (!pastedImages.length) return;
+
+  e.preventDefault();
+  if (pastedImages.length > 1) {
+    handleGroupFiles(pastedImages);
+  } else {
+    handleImagePaste(pastedImages[0]);
   }
 });
 
