@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>设计师素材管理工具</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Geist+Mono:wght@500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20261015-groups">
+<link rel="stylesheet" href="style.css?v=20261108-thumbs">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
   if (typeof pdfjsLib !== 'undefined') {
@@ -24,6 +24,7 @@
     <span>上传</span>
   </button>
   <button class="upload-btn group-upload-btn" onclick="triggerGroupUpload()">组图上传</button>
+  <button class="upload-btn group-paste-btn" id="group-paste-btn" onclick="startGroupPasteMode()">组图粘贴</button>
   <button class="back-to-fav-floating" id="back-to-fav-floating" onclick="backToFavorites()" title="返回最爱">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
       <path d="M19 12H5M5 12L12 19M5 12L12 5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -576,6 +577,14 @@
         </svg>
         <span>在 <b>腾讯云控制台 → 访问管理 → API 密钥管理</b> 获取 SecretId / SecretKey；存储桶需设为<b>公有读私有写</b>。密钥仅保存在你的浏览器本地，不会上传到任何服务器。建议使用子账号并仅授予 COS 读写权限。</span>
       </div>
+
+      <div class="cos-maintenance">
+        <div>
+          <strong>高清缩略图</strong>
+          <span>从 COS 原图重新生成 1200px 高清预览，不修改或删除原图。</span>
+        </div>
+        <button class="btn btn-secondary" id="cos-rebuild-thumbs-btn" onclick="rebuildExistingThumbnails()">重建现有缩略图</button>
+      </div>
     </div>
 
     <div class="cos-settings-footer">
@@ -597,6 +606,6 @@
 
 <!-- ===== COS SDK (loaded from CDN) ===== -->
 <script src="https://cdn.jsdelivr.net/npm/cos-js-sdk-v5/dist/cos-js-sdk-v5.min.js"></script>
-<script src="app.js?v=20261015-groups"></script>
+<script src="app.js?v=20261108-thumbs"></script>
 </body>
 </html>

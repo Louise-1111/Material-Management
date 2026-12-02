@@ -109,6 +109,9 @@ function saveData() {
 
 /* ========== COS Cloud Storage ========== */
 const COS_CONFIG_KEY = 'mosaic_cos_config';
+const THUMBNAIL_MAX_DIM = 1200;
+const THUMBNAIL_QUALITY = 0.9;
+const THUMBNAIL_VERSION = 2;
 
 function loadCosConfig() {
   try {
@@ -291,8 +294,10 @@ async function getImageHash(blob) {
 }
 
 /* --- 客户端生成缩略图（省流量核心：网格/列表只加载小图） --- */
-function generateThumbnail(blob, maxDim) {
+function generateThumbnail(blob, maxDim, quality) {
   return new Promise(function(resolve, reject) {
+    maxDim = maxDim || THUMBNAIL_MAX_DIM;
+    quality = typeof quality === 'number' ? quality : THUMBNAIL_QUALITY;
     var url = URL.createObjectURL(blob);
     var img = new Image();
     img.onload = function() {
@@ -313,7 +318,7 @@ function generateThumbnail(blob, maxDim) {
           URL.revokeObjectURL(url);
           if (thumbBlob) resolve(thumbBlob);
           else reject(new Error('toBlob 返回空'));
-        }, 'image/jpeg', 0.8);
+        }, 'image/jpeg', quality);
       } catch (e) {
         URL.revokeObjectURL(url);
         reject(e);
@@ -338,36 +343,38 @@ async function uploadImageToCos(blob) {
   if (ext === 'jpeg') ext = 'jpg';
   var baseUrl = 'https://' + config.bucket + '.cos.' + config.region + '.myqcloud.com/';
   var key = 'mosaic/' + hash + '.' + ext;
-  var thumbKey = 'mosaic/thumb_' + hash + '.jpg';
+  var thumbKey = 'mosaic/thumb_v' + THUMBNAIL_VERSION + '_' + hash + '.jpg';
 
   var result = { url: baseUrl + key, thumb: baseUrl + thumbKey };
 
+  var originalExists = false;
   try {
-    var exist = await cos.headObject({ Bucket: config.bucket, Region: config.region, Key: key });
-    if (exist) {
-      // 原图已存在 → 缩略图按确定性 key 直接复用，无需重新生成
-      return result;
+    originalExists = !!(await cos.headObject({ Bucket: config.bucket, Region: config.region, Key: key }));
+  } catch (e) {}
+
+  if (!originalExists) {
+    try {
+      await cos.putObject({
+        Bucket: config.bucket,
+        Region: config.region,
+        Key: key,
+        Body: blob,
+        StorageClass: 'STANDARD_IA'            // 原图访问频率低，低频存储更省钱
+      });
+    } catch (err) {
+      console.error('COS 原图上传失败:', err);
+      return null;
     }
-  } catch (e) {
-    /* not exist, continue to upload */
   }
 
+  // 同一原图可能已在旧版本上传，但新版高清缩略图尚不存在。
   try {
-    await cos.putObject({
-      Bucket: config.bucket,
-      Region: config.region,
-      Key: key,
-      Body: blob,
-      StorageClass: 'STANDARD_IA'            // 原图访问频率低，低频存储更省钱
-    });
-  } catch (err) {
-    console.error('COS 原图上传失败:', err);
-    return null;
-  }
+    if (await cos.headObject({ Bucket: config.bucket, Region: config.region, Key: thumbKey })) return result;
+  } catch (e) {}
 
   // 生成并上传缩略图（访问频繁，用标准存储，避免低频取回费）
   try {
-    var thumbBlob = await generateThumbnail(blob, 400);
+    var thumbBlob = await generateThumbnail(blob, THUMBNAIL_MAX_DIM, THUMBNAIL_QUALITY);
     if (thumbBlob) {
       await cos.putObject({
         Bucket: config.bucket,
@@ -382,6 +389,119 @@ async function uploadImageToCos(blob) {
   }
 
   return result;
+}
+
+/* 从 COS 原图重建高清缩略图。使用新版 key，避免浏览器/CDN 继续命中旧的 400px 缓存。 */
+function getHighResThumbKey(originalUrl) {
+  var originalKey = cosKeyFromUrl(originalUrl);
+  if (!originalKey) return '';
+  var slash = originalKey.lastIndexOf('/');
+  var dir = slash >= 0 ? originalKey.slice(0, slash + 1) : '';
+  var filename = slash >= 0 ? originalKey.slice(slash + 1) : originalKey;
+  var stem = filename.replace(/\.[^.]+$/, '');
+  return dir + 'thumb_v' + THUMBNAIL_VERSION + '_' + stem + '.jpg';
+}
+
+function cosObjectBodyToBlob(body, contentType) {
+  if (body instanceof Blob) return body;
+  if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
+    return new Blob([body], { type: contentType || 'image/jpeg' });
+  }
+  return new Blob([body], { type: contentType || 'image/jpeg' });
+}
+
+async function rebuildExistingThumbnails() {
+  if (!isCosConfigured()) {
+    showToast('请先保存完整的云存储配置', 'error');
+    return;
+  }
+  var cos = getCosClient();
+  var config = loadCosConfig();
+  if (!cos || !config) {
+    showToast('COS 客户端初始化失败，请检查配置', 'error');
+    return;
+  }
+
+  var referencesByUrl = new Map();
+  function addReference(url, owner, image) {
+    if (!url || !cosKeyFromUrl(url) || url.indexOf('data:') === 0) return;
+    if (!referencesByUrl.has(url)) referencesByUrl.set(url, []);
+    referencesByUrl.get(url).push({ owner: owner, image: image || null });
+  }
+  state.materials.forEach(function(material) {
+    if (getMaterialKind(material) !== 'image') return;
+    if (material.images && material.images.length) {
+      material.images.forEach(function(image) { addReference(image.url, material, image); });
+    } else {
+      addReference(getMaterialUrl(material), material, null);
+    }
+  });
+
+  var entries = Array.from(referencesByUrl.entries());
+  if (!entries.length) {
+    showToast('没有可重建的云端图片', 'info');
+    return;
+  }
+
+  var btn = document.getElementById('cos-rebuild-thumbs-btn');
+  var originalText = btn ? btn.textContent : '';
+  if (btn) btn.disabled = true;
+  var completed = 0;
+  var failed = 0;
+  var baseUrl = 'https://' + config.bucket + '.cos.' + config.region + '.myqcloud.com/';
+
+  for (var i = 0; i < entries.length; i++) {
+    var originalUrl = entries[i][0];
+    var refs = entries[i][1];
+    if (btn) btn.textContent = '重建中 ' + (i + 1) + '/' + entries.length;
+    try {
+      var originalKey = cosKeyFromUrl(originalUrl);
+      var thumbKey = getHighResThumbKey(originalUrl);
+      if (!originalKey || !thumbKey) throw new Error('无法识别云端图片地址');
+      var response = await cos.getObject({
+        Bucket: config.bucket,
+        Region: config.region,
+        Key: originalKey,
+        DataType: 'blob'
+      });
+      var originalBlob = cosObjectBodyToBlob(response.Body, response.headers && response.headers['content-type']);
+      var thumbBlob = await generateThumbnail(originalBlob, THUMBNAIL_MAX_DIM, THUMBNAIL_QUALITY);
+      await cos.putObject({
+        Bucket: config.bucket,
+        Region: config.region,
+        Key: thumbKey,
+        Body: thumbBlob,
+        ContentType: 'image/jpeg'
+      });
+      var newThumbUrl = baseUrl + thumbKey;
+      refs.forEach(function(ref) {
+        if (ref.image) ref.image.thumb = newThumbUrl;
+        else ref.owner.thumb = newThumbUrl;
+      });
+      completed++;
+    } catch (err) {
+      failed++;
+      console.error('重建缩略图失败:', originalUrl, err);
+    }
+  }
+
+  state.materials.forEach(function(material) {
+    if (material.images && material.images.length) {
+      material.thumb = material.images[0].thumb || null;
+    }
+  });
+  if (completed) {
+    saveData();
+    rerenderAll();
+  }
+  if (btn) {
+    btn.disabled = false;
+    btn.textContent = originalText;
+  }
+  showToast(
+    failed ? '已更新 ' + completed + ' 张，' + failed + ' 张失败，可稍后重试' : '已重建 ' + completed + ' 张高清缩略图',
+    failed ? 'error' : 'success'
+  );
 }
 
 /* 通用文件上传（视频 / PDF / 文档等）：仅上传原文件，不生成图片缩略图。
@@ -2525,13 +2645,13 @@ function triggerGroupUpload() {
   input.click();
 }
 
-async function handleGroupFiles(files) {
+async function handleGroupFiles(files, destination) {
   if (!files.length) return;
   if (files.length < 2 || files.some(function(file) { return getKindFromFile(file) !== 'image'; })) {
     showToast('组图请选择至少两张图片', 'error');
     return;
   }
-  var destination = getUploadDestination();
+  destination = destination || getUploadDestination();
   var images = [], localFallback = false;
   var button = document.querySelector('.group-upload-btn');
   button.disabled = true;
@@ -2566,6 +2686,93 @@ async function handleGroupFiles(files) {
     button.disabled = false;
     button.textContent = '组图上传';
   }
+}
+
+/* --- 组图粘贴模式：允许用户分多次、逐张粘贴后统一保存 --- */
+var groupPasteSession = {
+  active: false,
+  files: [],
+  previews: [],
+  destination: null
+};
+
+function startGroupPasteMode() {
+  if (groupPasteSession.active) {
+    renderGroupPasteTray();
+    return;
+  }
+  groupPasteSession.active = true;
+  groupPasteSession.files = [];
+  groupPasteSession.previews = [];
+  groupPasteSession.destination = getUploadDestination();
+  document.getElementById('group-paste-btn').classList.add('active');
+  renderGroupPasteTray();
+  showToast('组图粘贴模式已开启，请逐张复制并粘贴', 'info');
+}
+
+function addFilesToGroupPaste(files) {
+  if (!groupPasteSession.active) return;
+  files.forEach(function(file) {
+    if (!file || getKindFromFile(file) !== 'image') return;
+    groupPasteSession.files.push(file);
+    groupPasteSession.previews.push(URL.createObjectURL(file));
+  });
+  renderGroupPasteTray();
+  showToast('已收集 ' + groupPasteSession.files.length + ' 张图片', 'success');
+}
+
+function removeGroupPasteImage(index) {
+  if (!groupPasteSession.active || !groupPasteSession.files[index]) return;
+  URL.revokeObjectURL(groupPasteSession.previews[index]);
+  groupPasteSession.files.splice(index, 1);
+  groupPasteSession.previews.splice(index, 1);
+  renderGroupPasteTray();
+}
+
+function renderGroupPasteTray() {
+  var tray = document.getElementById('group-paste-tray');
+  if (!groupPasteSession.active) {
+    if (tray) tray.remove();
+    return;
+  }
+  if (!tray) {
+    tray = document.createElement('div');
+    tray.id = 'group-paste-tray';
+    tray.className = 'group-paste-tray';
+    document.body.appendChild(tray);
+  }
+  var thumbs = groupPasteSession.previews.map(function(src, index) {
+    return '<div class="group-paste-thumb"><img src="' + src + '" alt="第 ' + (index + 1) + ' 张">' +
+      '<span>' + (index + 1) + '</span>' +
+      '<button onclick="removeGroupPasteImage(' + index + ')" title="移除">×</button></div>';
+  }).join('');
+  tray.innerHTML =
+    '<div class="group-paste-head"><strong>组图粘贴</strong><span>已收集 ' + groupPasteSession.files.length + ' 张</span></div>' +
+    '<div class="group-paste-thumbs">' + (thumbs || '<div class="group-paste-empty">复制一张图片后按 Ctrl+V，可连续粘贴</div>') + '</div>' +
+    '<div class="group-paste-actions"><button class="btn btn-secondary" onclick="cancelGroupPasteMode()">取消</button>' +
+    '<button class="btn btn-primary" onclick="finishGroupPasteMode()" ' + (groupPasteSession.files.length < 2 ? 'disabled' : '') + '>完成组图</button></div>';
+}
+
+function cancelGroupPasteMode() {
+  groupPasteSession.previews.forEach(function(src) { URL.revokeObjectURL(src); });
+  groupPasteSession.active = false;
+  groupPasteSession.files = [];
+  groupPasteSession.previews = [];
+  groupPasteSession.destination = null;
+  var button = document.getElementById('group-paste-btn');
+  if (button) button.classList.remove('active');
+  renderGroupPasteTray();
+}
+
+async function finishGroupPasteMode() {
+  if (groupPasteSession.files.length < 2) {
+    showToast('至少粘贴两张图片才能创建组图', 'error');
+    return;
+  }
+  var files = groupPasteSession.files.slice();
+  var destination = groupPasteSession.destination;
+  cancelGroupPasteMode();
+  await handleGroupFiles(files, destination);
 }
 
 function triggerUploadFilePicker() {
@@ -2697,6 +2904,10 @@ document.addEventListener('paste', function(e) {
   if (!pastedImages.length) return;
 
   e.preventDefault();
+  if (groupPasteSession.active) {
+    addFilesToGroupPaste(pastedImages);
+    return;
+  }
   if (pastedImages.length > 1) {
     handleGroupFiles(pastedImages);
   } else {
@@ -2827,6 +3038,9 @@ function openEditModal(materialId, imageData, freshPaste) {
   }
 
   state.editingMaterial = material;
+  state.editingImageOrder = material.images ? material.images.map(function(image) {
+    return Object.assign({}, image);
+  }) : null;
   state.editLove = material.favorite;
 
   var previewKind = getMaterialKind(material);
@@ -2871,12 +3085,46 @@ function openEditModal(materialId, imageData, freshPaste) {
   updateLoveButton(document.getElementById('edit-love-btn'), state.editLove);
 
   document.getElementById('edit-modal').classList.add('show');
+  renderEditGroupOrder();
+}
+
+function renderEditGroupOrder() {
+  var old = document.getElementById('edit-group-order');
+  if (old) old.remove();
+  var images = state.editingImageOrder || [];
+  if (images.length < 2) return;
+  var strip = document.createElement('div');
+  strip.id = 'edit-group-order';
+  strip.className = 'edit-group-order';
+  strip.innerHTML = images.map(function(image, index) {
+    return '<div class="edit-group-item">' +
+      '<img src="' + escapeHtml(image.thumb || image.url) + '" alt="第 ' + (index + 1) + ' 张">' +
+      '<span>' + (index + 1) + '</span>' +
+      '<div class="edit-group-move">' +
+        '<button onclick="moveEditGroupImage(' + index + ',-1)" ' + (index === 0 ? 'disabled' : '') + ' title="前移">←</button>' +
+        '<button onclick="moveEditGroupImage(' + index + ',1)" ' + (index === images.length - 1 ? 'disabled' : '') + ' title="后移">→</button>' +
+      '</div></div>';
+  }).join('');
+  document.querySelector('.modal-left').appendChild(strip);
+}
+
+function moveEditGroupImage(index, delta) {
+  var images = state.editingImageOrder;
+  if (!images) return;
+  var target = index + delta;
+  if (target < 0 || target >= images.length) return;
+  var moved = images.splice(index, 1)[0];
+  images.splice(target, 0, moved);
+  var preview = document.getElementById('modal-image');
+  if (preview) preview.src = images[0].url;
+  renderEditGroupOrder();
 }
 
 function closeModal() {
   state.pendingBlob = null;
   document.getElementById('edit-modal').classList.remove('show');
   state.editingMaterial = null;
+  state.editingImageOrder = null;
   state.isNewMaterial = false;
   state.editLove = false;
   annotationState.annotations = [];
@@ -2922,6 +3170,12 @@ function doSaveMaterial() {
   m.linkUrl = normalizedLink || '';
   // folderId 已在 renderModalFolderSelect / onModalFolderSelectChange 中更新到 m.folderId
   m.favorite = state.editLove;
+  if (state.editingImageOrder && state.editingImageOrder.length > 1) {
+    m.images = state.editingImageOrder.map(function(image) { return Object.assign({}, image); });
+    m.image = m.images[0].url;
+    m.url = m.images[0].url;
+    m.thumb = m.images[0].thumb || null;
+  }
   if (annotationState.annotations.length > 0) {
     m.annotations = annotationState.annotations.slice();
   }
@@ -3687,16 +3941,31 @@ function openDetail(id, imageIndex) {
     nav.id = 'group-nav';
     nav.className = 'group-nav';
     var previous = document.createElement('button');
-    previous.textContent = '上一张';
+    previous.className = 'group-nav-arrow';
+    previous.textContent = '‹';
+    previous.title = '上一张';
     previous.disabled = imageIndex === 0;
     previous.onclick = function() { openDetail(id, imageIndex - 1); };
     var counter = document.createElement('span');
+    counter.className = 'group-nav-counter';
     counter.textContent = (imageIndex + 1) + ' / ' + group.length;
+    var thumbs = document.createElement('div');
+    thumbs.className = 'group-nav-thumbs';
+    group.forEach(function(image, index) {
+      var thumb = document.createElement('button');
+      thumb.className = 'group-nav-thumb' + (index === imageIndex ? ' active' : '');
+      thumb.title = '查看第 ' + (index + 1) + ' 张';
+      thumb.innerHTML = '<img src="' + escapeHtml(image.thumb || image.url) + '" alt="第 ' + (index + 1) + ' 张">';
+      thumb.onclick = function() { openDetail(id, index); };
+      thumbs.appendChild(thumb);
+    });
     var next = document.createElement('button');
-    next.textContent = '下一张';
+    next.className = 'group-nav-arrow';
+    next.textContent = '›';
+    next.title = '下一张';
     next.disabled = imageIndex === group.length - 1;
     next.onclick = function() { openDetail(id, imageIndex + 1); };
-    nav.append(previous, counter, next);
+    nav.append(previous, thumbs, counter, next);
     document.getElementById('detail-image-side').appendChild(nav);
   }
 
@@ -3923,9 +4192,21 @@ function editCurrentMaterial() {
 /* ========== Keyboard Shortcuts ========== */
 document.addEventListener('keydown', function(e) {
   if (e.key === 'Escape') {
+    if (groupPasteSession.active) cancelGroupPasteMode();
     if (document.getElementById('edit-modal').classList.contains('show')) closeModal();
     if (document.getElementById('batch-edit-modal').classList.contains('show')) closeBatchEditModal();
     if (document.getElementById('detail-modal').classList.contains('show')) closeDetailModal();
+  }
+
+  if (document.getElementById('detail-modal').classList.contains('show') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    var detailMaterial = state.materials.find(function(x) { return x.id === state.detailMaterialId; });
+    if (detailMaterial && detailMaterial.images && detailMaterial.images.length > 1) {
+      var nextIndex = state.detailImageIndex + (e.key === 'ArrowLeft' ? -1 : 1);
+      if (nextIndex >= 0 && nextIndex < detailMaterial.images.length) {
+        e.preventDefault();
+        openDetail(detailMaterial.id, nextIndex);
+      }
+    }
   }
 
   if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
